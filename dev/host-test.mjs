@@ -108,6 +108,16 @@ console.log('\n=== 2. 私有存储：存、读、没权限拦 ===');
   ok('有 storage 权限，检查通过');
 
   await expectThrow('没申 host 时调后端被拦', () => apps.assertPermission(manifestOf, 'host'), '没有申请访问后端的权限');
+
+  // 并发写 10 次私有存储，临时文件名带随机后缀不该撞名，写完也不留 .tmp
+  await Promise.all(Array.from({ length: 10 }, (_, i) => apps.writeStorage('note-book', { seq: i })));
+  const afterConcurrent = await apps.readStorage('note-book');
+  const leftoverTmp = (await readdir(apps.APPS_DIR)).filter((n) => n.endsWith('.tmp'));
+  if (afterConcurrent && typeof afterConcurrent.seq === 'number' && leftoverTmp.length === 0) {
+    ok('同进程并发写私有存储不撞名且无残留临时文件', 'seq=' + afterConcurrent.seq);
+  } else {
+    bad('同进程并发写私有存储不撞名', JSON.stringify({ afterConcurrent, leftoverTmp }));
+  }
 }
 
 console.log('\n=== 3. 同一个包重复装要问一句 ===');
@@ -182,6 +192,16 @@ console.log('\n=== 4. 坏包全部要给人话 ===');
       { name: 'icon.svg', data: ICON },
     ]), {}),
     '没写 host',
+  );
+
+  await expectThrow(
+    'backend 填成 dsh-phone 自己必须拦住',
+    () => apps.installPackage(packageOf([
+      { name: 'manifest.json', data: manifest({ permissions: ['host'], backend: 'dsh-phone' }) },
+      { name: 'main.js', data: MAIN },
+      { name: 'icon.svg', data: ICON },
+    ]), {}),
+    'dsh-phone',
   );
 
   await expectThrow(

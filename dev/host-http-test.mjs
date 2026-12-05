@@ -116,8 +116,11 @@ function packageBase64(overrides) {
 console.log('\n=== 1. ping ===');
 {
   const reply = await call('ping');
-  if (reply.status === 200 && reply.body.ok === true) ok('ping 通了', reply.body.data.root);
-  else bad('ping 通了', JSON.stringify(reply));
+  if (reply.status === 200 && reply.body.ok === true && reply.body.data.alive === true && !('root' in reply.body.data)) {
+    ok('ping 通了且不暴露本机绝对路径');
+  } else {
+    bad('ping 通了且不暴露本机绝对路径', JSON.stringify(reply));
+  }
 }
 
 console.log('\n=== 2. 空桌面 ===');
@@ -272,6 +275,10 @@ console.log('\n=== 11. 路径与方法的边界 ===');
   const unknownMethod = await call('没这个方法');
   if (unknownMethod.body.ok === false && /没有这个方法/.test(unknownMethod.body.error)) ok('未知方法回一句人话');
   else bad('未知方法回一句人话', JSON.stringify(unknownMethod.body));
+
+  const hugeRpc = await call('app.call', { id: 'demo-app', method: 'ping', params: { pad: 'x'.repeat(2 * 1024 * 1024 + 128) } });
+  if (hugeRpc.status === 413 && /2MB/.test(hugeRpc.body.error)) ok('非装包接口超过 2MB 回 413', hugeRpc.body.error);
+  else bad('非装包接口超过 2MB 回 413', JSON.stringify(hugeRpc));
 }
 
 console.log('\n=== 12. 数据落在 DSH 主目录，不落在插件目录 ===');

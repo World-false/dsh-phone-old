@@ -100,6 +100,8 @@ module.exports = function mount(ctx) {
 
 手机交给应用的东西、清单字段、错误行为，全在 **[docs/app-contract.md](docs/app-contract.md)**。
 
+要把现有 DSH 插件改造成手机应用（或直接交给你的 AI 来改），看 **[docs/migration-guide.md](docs/migration-guide.md)**。打完包跑 `node dev/verify-package.mjs <包路径.dshapp>` 一键体检。
+
 想照着抄，看 `apps-src/note-book/`——一个 5KB 的便签本，把存储和语言都走了一遍。
 
 打包：

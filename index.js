@@ -5,7 +5,6 @@
 // 和这台机器上已有的音乐插件保持同一种形状，界面半好写。
 import {
   AppError,
-  DATA_ROOT,
   assertPermission,
   installPackage,
   listApps,
@@ -19,8 +18,10 @@ import { backendReady, forwardCall } from './lib/forward.js';
 
 const ROUTE_PATH = '/dsh-phone';
 const API_PATH = '/dsh-phone/api';
-/** 一个应用包撑死几十兆，留够余量。 */
-const MAX_BODY_BYTES = 64 * 1024 * 1024;
+/** 装包请求上限：一个应用包撑死几十兆，留够余量。 */
+const MAX_INSTALL_BODY_BYTES = 64 * 1024 * 1024;
+/** 非装包接口（转发后端、读写设置、探活等）的独立体积上限。 */
+const MAX_RPC_BODY_BYTES = 2 * 1024 * 1024;
 
 function readBody(request) {
   return new Promise((resolve, reject) => {
@@ -28,7 +29,7 @@ function readBody(request) {
     let size = 0;
     request.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > MAX_INSTALL_BODY_BYTES) {
         request.destroy();
         reject(new Error('文件太大了（最多 64MB）'));
         return;
@@ -63,12 +64,10 @@ function asId(value) {
 
 function createMethods(ctx) {
   return {
-    /** 界面半用它确认宿主半起来了。 */
+    /** 界面半用它确认宿主半起来了；不把带本机用户名的绝对路径吐给页面。 */
     async ping() {
-      return { ok: true, data: { alive: true, root: DATA_ROOT } };
+      return { ok: true, data: { alive: true } };
     },
-
-
 
     async 'apps.list'(params) {
       const locale = params && params.locale === 'en' ? 'en' : 'zh';
@@ -154,9 +153,10 @@ function createHandler(ctx) {
       sendJson(response, 405, { ok: false, error: '只接受 POST' });
       return;
     }
+    let body;
     let payload;
     try {
-      const body = await readBody(request);
+      body = await readBody(request);
       const text = body.toString('utf8');
       payload = text === '' ? {} : JSON.parse(text);
     } catch (error) {
@@ -164,6 +164,10 @@ function createHandler(ctx) {
       return;
     }
     const name = String(payload.method || '');
+    if (name !== 'apps.install' && body.length > MAX_RPC_BODY_BYTES) {
+      sendJson(response, 413, { ok: false, error: '请求内容太大了（非装包接口最多 2MB）' });
+      return;
+    }
     const handler = methods[name];
     if (typeof handler !== 'function') {
       sendJson(response, 200, { ok: false, error: '没有这个方法：' + name });
@@ -187,5 +191,4 @@ export function apply(ctx) {
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE_PATH, handler }),
     'dsh-phone: 宿主接口',
   );
-
 }

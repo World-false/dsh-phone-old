@@ -294,7 +294,10 @@ else {
     ['外框圆角 20', /\.dphp-panel\{[^}]*border-radius:20px/],
     ['顶栏高 30', /\.dphp-top\{[^}]*height:30px/],
     ['圆按钮 40 见方', /\.dphp-fab\{[^}]*width:40px;height:40px/],
-    ['圆按钮贴在同一个位置', /\.dphp-fab\{[^}]*left:0;bottom:0/],
+    ['圆按钮贴在右下角锚点', /\.dphp-fab\{[^}]*right:0;bottom:0/],
+    ['图标角标不被裁切（iconwrap）', /\.dphp-iconwrap\{[^}]*position:relative/],
+    ['应用展开动画关键帧存在', /@keyframes dphp-app-in\{/],
+    ['应用收起动画关键帧存在', /@keyframes dphp-app-out\{/],
     ['图标 48 见方', /\.dphp-icon\{[^}]*width:48px;height:48px/],
     ['名字 10 像素', /\.dphp-name\{[^}]*font-size:10px/],
     ['一行 4 个', /\.dphp-grid\{[^}]*grid-template-columns:repeat\(4,1fr\)/],
@@ -377,6 +380,8 @@ const codes = [
   ['在放音就只收起、不 teardown', /if \(playing\) \{[\s\S]{0,400}?setOpen\(false\);\s*\n\s*return;/],
   ['包住应用造出来的 Audio', /window\.Audio = Wrapped/],
   ['卸载时还原 window.Audio', /window\.Audio = original/],
+  ['teardown 同步清掉播放标记', /playingRef\.current = false;/],
+  ['拖拽使用进入计数防闪烁', /dragDepthRef\.current/],
 ];
 for (const [label, pattern] of codes) {
   if (pattern.test(body)) ok(label);

@@ -27,6 +27,12 @@ window.__ModuleLoader__.load({
     const COVERED_GAP = 420;
     /** 圆按钮底边离输入框下边缘的距离（和音乐插件同一数值）。 */
     const FAB_OFFSET = 20;
+    /** 欢迎页输入框居中时，手机默认贴底距离。 */
+    const DEFAULT_BOTTOM = 24;
+    /** 输入框底边离窗口底部不超过这个值才算贴底（活跃会话），否则是居中欢迎页。 */
+    const DOCKED_COMPOSER_MAX_GAP = 120;
+    /** 整机高 420，顶部留 12 像素安全边，防止展开后顶出视口。 */
+    const PANEL_VIEWPORT_GUARD = 432;
     /** 手机开合时长。 */
     const OPEN_MS = 150;
     /** 点图标进应用、返回桌面时的时长。 */
@@ -101,14 +107,15 @@ window.__ModuleLoader__.load({
       'opacity:1;transition:opacity 160ms ease-out}',
       '.dphp-root[data-hidden="true"]{opacity:0;pointer-events:none}',
 
-      /* 圆按钮：40 x 40，贴在根层左上角，和音乐插件的圆按钮完全同一处 */
-      '.dphp-fab{position:absolute;left:0;bottom:0;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;',
+      /* 圆按钮：40 x 40，贴在根层右下角，和展开后的整机同锚点，不压住居中输入框 */
+      '.dphp-fab{position:absolute;right:0;bottom:0;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;',
       'pointer-events:auto;cursor:pointer;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);',
       'color:var(--dsw-alias-label-secondary);box-shadow:0 2px 8px rgba(0,0,0,.10);',
       'transition:transform 120ms cubic-bezier(0.23,1,0.32,1),background-color 120ms ease,color 120ms ease,opacity 140ms ease-out;',
       'animation:dphp-fab-in 200ms cubic-bezier(0.23,1,0.32,1)}',
       '.dphp-fab:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}',
       '.dphp-fab:active{transform:scale(0.94)}',
+      '.dphp-fab:focus-visible,.dphp-btn:focus-visible,.dphp-cell:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.dphp-fab[data-open="true"]{opacity:0;pointer-events:none}',
       '.dphp-fabdot{position:absolute;right:6px;top:6px;width:6px;height:6px;border-radius:50%;',
       'background:var(--dsw-alias-brand-primary);opacity:0;transition:opacity 160ms ease-out}',
@@ -148,6 +155,7 @@ window.__ModuleLoader__.load({
       '.dphp-cell{display:flex;flex-direction:column;align-items:center;gap:4px;padding:0;width:100%;border:0;',
       'background:transparent;cursor:pointer;min-width:0;user-select:none;-webkit-user-select:none;',
       '-webkit-touch-callout:none;touch-action:manipulation}',
+      '.dphp-iconwrap{position:relative;width:48px;height:48px}',
       '.dphp-icon{position:relative;width:48px;height:48px;border-radius:12px;overflow:hidden;display:grid;place-items:center;',
       'background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
       'transition:transform 120ms cubic-bezier(0.23,1,0.32,1)}',
@@ -172,6 +180,8 @@ window.__ModuleLoader__.load({
 
       /* 应用窗口：占满整个内屏 */
       '.dphp-app{position:absolute;inset:0;background:var(--dsw-alias-bg-overlay);transform-origin:bottom right}',
+      '@keyframes dphp-app-in{from{opacity:0;transform:scale(0.32)}to{opacity:1;transform:scale(1)}}',
+      '@keyframes dphp-app-out{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(0.32)}}',
       '.dphp-app[data-show="false"]{display:none}',
       '.dphp-applayer{position:absolute;inset:0}',
       '.dphp-appbody{position:absolute;inset:0;overflow:auto}',
@@ -214,7 +224,7 @@ window.__ModuleLoader__.load({
       '.dphp-root,.dphp-panel,.dphp-fab,.dphp-icon{transition-duration:1ms!important}',
       '.dphp-panel[data-open="false"]{transform:none}',
       '.dphp-fab{animation:none!important}',
-      '.dphp-toast{animation:none!important}',
+      '.dphp-toast,.dphp-app{animation:none!important}',
       '.dphp-fab:active,.dphp-btn:active,.dphp-cell:active .dphp-icon,.dphp-cell:hover .dphp-icon{transform:none}',
       '}',
     ].join('\n');
@@ -522,6 +532,8 @@ window.__ModuleLoader__.load({
       const originRef = useRef({ x: 0, y: 0 });
       const openRef = useRef(false);
       const activeRef = useRef('');
+      const collapseRef = useRef(() => {});
+      const dragDepthRef = useRef(0);
       const toastTimer = useRef(0);
       const holdTimer = useRef(0);
       const animTimer = useRef(0);
@@ -551,32 +563,48 @@ window.__ModuleLoader__.load({
         let hiddenNow = null;
         let watched = null;
 
+        // 切过标签页后 DOM 里可能同时挂着多个隐藏会话面板（量出来 0x0），
+        // 按文档顺序挑第一个可见且尺寸达标的，既不踩隐藏标签页也不误选全屏外层。
+        const findVisible = (selector, minWidth, minHeight) => {
+          const list = document.querySelectorAll(selector);
+          for (const el of list) {
+            try {
+              const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+              if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+              const rect = el.getBoundingClientRect();
+              if (rect.width > minWidth && rect.height > minHeight) return { el, rect };
+            } catch {
+              /* 跳过读不到的节点 */
+            }
+          }
+          return null;
+        };
+
         const apply = () => {
           const node = rootRef.current;
           if (node === null) return;
           let right = 12;
-          let bottom = 96;
+          let bottom = DEFAULT_BOTTOM;
           let hidden = false;
           try {
-            // 和音乐插件用一模一样的取法：querySelector 取文档里第一个。
-            // 不要改成「取面积最大」——页面里还有一个横向占满窗口的会话容器，
-            // 按面积会选中它，算出来 gap 为 0，手机就贴到窗口最右边压住概览卡了。
-            const content = document.querySelector('[data-conversation-content]');
+            const content = findVisible('[data-conversation-content]', 200, 80);
             if (content !== null) {
-              const rect = content.getBoundingClientRect();
-              if (rect.width > 200 && rect.height > 80) {
-                const gap = window.innerWidth - rect.right;
-                right = Math.max(12, Math.round(gap + 12));
-                hidden = gap > COVERED_GAP;
+              const gap = window.innerWidth - content.rect.right;
+              right = Math.max(12, Math.round(gap + 12));
+              hidden = gap > COVERED_GAP;
+            }
+            // 竖直方向只在输入框确实贴底（活跃会话）时跟它的下边缘对齐；
+            // 欢迎页输入框居中时直接贴底右下角，不飘在屏幕正中。
+            const composer = findVisible('[data-conversation-region="composer"]', 200, 40);
+            if (composer !== null) {
+              const composerGap = window.innerHeight - composer.rect.bottom;
+              if (composerGap >= 0 && composerGap <= DOCKED_COMPOSER_MAX_GAP) {
+                bottom = Math.max(16, Math.round(composerGap + FAB_OFFSET));
               }
             }
-            // 竖直方向只认输入框的下边缘：输入框贴底，下边缘不会变；
-            // 按它的高度或中线算，输入框一长高整块就往上飘。
-            const composer = document.querySelector('[data-conversation-region="composer"]');
-            if (composer !== null) {
-              const rect = composer.getBoundingClientRect();
-              if (rect.height > 40) bottom = Math.max(16, Math.round(window.innerHeight - rect.bottom + FAB_OFFSET));
-            }
+            // 保证 420 高的整机展开后不会顶出视口上边界。
+            const maxBottom = Math.max(12, window.innerHeight - PANEL_VIEWPORT_GUARD);
+            bottom = Math.min(bottom, maxBottom);
           } catch {
             /* 用默认值 */
           }
@@ -585,14 +613,15 @@ window.__ModuleLoader__.load({
           if (hidden !== hiddenNow) {
             hiddenNow = hidden;
             node.setAttribute('data-hidden', hidden ? 'true' : 'false');
-            // 被走廊挡住时连手机一起收起，拉回来才不会看见一个停在半路的界面。
-            if (hidden && openRef.current) setOpen(false);
+            // 被走廊挡住时走统一收起逻辑：没放歌的按规则卸载，放歌的保留后台播。
+            if (hidden && openRef.current) collapseRef.current();
           }
         };
 
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : null;
         const watch = () => {
-          const target = document.querySelector('[data-conversation-content]');
+          const hit = findVisible('[data-conversation-content]', 200, 80);
+          const target = hit ? hit.el : null;
           if (observer === null || target === watched) return;
           if (watched !== null) observer.unobserve(watched);
           watched = target;
@@ -650,6 +679,7 @@ window.__ModuleLoader__.load({
           mediaRef.current.dispose();
           mediaRef.current = null;
         }
+        playingRef.current = false;
         setAppState('');
         setAppError('');
       }, []);
@@ -873,6 +903,23 @@ window.__ModuleLoader__.load({
         setOpen(false);
       }, [teardown]);
 
+      collapseRef.current = collapse;
+
+      // Esc 键先关弹窗，再取消长按卸载遮罩。
+      useEffect(() => {
+        if (!open) return;
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          if (dialog !== null) {
+            setDialog(null);
+            return;
+          }
+          if (holdId !== '') setHoldId('');
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+      }, [open, dialog, holdId]);
+
       // ── 装一个文件 ──
       const installFile = useCallback(
         async (file, overwrite) => {
@@ -944,7 +991,14 @@ window.__ModuleLoader__.load({
         window.clearTimeout(holdTimer.current);
       }, []);
 
-      // ── 拖文件进来 ──
+      // ── 拖文件进来（用进入计数防止划过子元素时高亮边框乱闪） ──
+      const onDragEnter = useCallback((event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepthRef.current += 1;
+        setDragging(true);
+      }, []);
+
       const onDragOver = useCallback((event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -954,13 +1008,15 @@ window.__ModuleLoader__.load({
       const onDragLeave = useCallback((event) => {
         event.preventDefault();
         event.stopPropagation();
-        setDragging(false);
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragging(false);
       }, []);
 
       const onDrop = useCallback(
         (event) => {
           event.preventDefault();
           event.stopPropagation();
+          dragDepthRef.current = 0;
           setDragging(false);
           const files = event.dataTransfer ? event.dataTransfer.files : null;
           if (files === null || files.length === 0) return;
@@ -1024,10 +1080,14 @@ window.__ModuleLoader__.load({
             },
             h(
               'span',
-              { className: 'dphp-icon' },
-              one.iconData !== ''
-                ? h('img', { src: one.iconData, alt: '', draggable: false })
-                : svgIcon(ICON.phoneBody, 26),
+              { className: 'dphp-iconwrap' },
+              h(
+                'span',
+                { className: 'dphp-icon' },
+                one.iconData !== ''
+                  ? h('img', { src: one.iconData, alt: '', draggable: false })
+                  : svgIcon(ICON.phoneBody, 26),
+              ),
               missing ? h('span', { className: 'dphp-badge', title: t.needsBackend }) : null,
             ),
             h('span', { className: 'dphp-name' }, one.displayName),
@@ -1056,7 +1116,14 @@ window.__ModuleLoader__.load({
 
       const desktop = h(
         'div',
-        { className: 'dphp-desktop', 'data-show': activeId === '' ? 'true' : 'false', 'data-desktop': 'true' },
+        {
+          className: 'dphp-desktop',
+          'data-show': activeId === '' ? 'true' : 'false',
+          'data-desktop': 'true',
+          onClick: () => {
+            if (holdId !== '') setHoldId('');
+          },
+        },
         apps.length === 0
           ? h(
               'div',
@@ -1258,7 +1325,7 @@ window.__ModuleLoader__.load({
           role: 'dialog',
           'aria-label': t.title,
           onDragOver,
-          onDragEnter: onDragOver,
+          onDragEnter,
           onDragLeave,
           onDrop,
         },

@@ -43,7 +43,7 @@
 | `icon` | 是 | 图标文件名 |
 | `api` | 是 | 固定填 `1` |
 | `permissions` | 是 | 数组，没有就写 `[]` |
-| `backend` | 否 | 后端插件的路由前缀名，比如 `"dsh-music"` |
+| `backend` | 否 | 后端插件的路由前缀名，比如 `"dsh-music"`（**不能填 `"dsh-phone"`**） |
 | `description` | 否 | 一句话，最多 200 字 |
 
 写错任何一条，安装会被拒绝，并给一句能看懂的话说清哪里不行。**不会装一半。**
@@ -291,3 +291,5 @@ module.exports = function mount(ctx) {
 配一个 `manifest.json`（`permissions: ["storage"]`）和一个 48×48 的 `icon.svg`，打包就能装。
 
 完整一点看 `apps-src/note-book/`。
+
+打完包用 `node dev/verify-package.mjs <包路径.dshapp>` 跑一遍体检；要把现有 DSH 插件改造成手机应用，看 **[docs/migration-guide.md](migration-guide.md)**。
