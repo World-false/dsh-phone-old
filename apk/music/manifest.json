@@ -1,11 +1,11 @@
 {
   "id": "music",
   "name": { "zh": "音乐", "en": "Music" },
-  "version": "1.0.0",
+  "version": "2.0.0",
   "entry": "main.js",
+  "server": "server.js",
   "icon": "icon.svg",
   "api": 1,
   "permissions": ["host", "storage"],
-  "backend": "dsh-music",
-  "description": "搜歌、播放、滚动歌词，还能自己建歌单。"
+  "description": "独立音乐播放器：搜歌、320k 播放、滚动歌词与歌单，不用另装后端插件。"
 }

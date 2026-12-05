@@ -15,6 +15,7 @@ import {
   writeStorage,
 } from './lib/apps.js';
 import { backendReady, forwardCall } from './lib/forward.js';
+import { createServerRunner } from './lib/server-runner.js';
 
 const ROUTE_PATH = '/dsh-phone';
 const API_PATH = '/dsh-phone/api';
@@ -62,7 +63,7 @@ function asId(value) {
   return typeof value === 'string' ? value : '';
 }
 
-function createMethods(ctx) {
+function createMethods(ctx, runner) {
   return {
     /** 界面半用它确认宿主半起来了；不把带本机用户名的绝对路径吐给页面。 */
     async ping() {
@@ -75,7 +76,7 @@ function createMethods(ctx) {
       // 顺带告诉界面每个应用的后端现在在不在，桌面好标「需要后端」。
       const withBackend = apps.map((app) => ({
         ...app,
-        backendReady: app.backend === '' ? true : backendReady(ctx, app.backend),
+        backendReady: app.server !== '' ? true : app.backend === '' ? true : backendReady(ctx, app.backend),
       }));
       return { ok: true, data: { apps: withBackend } };
     },
@@ -101,6 +102,7 @@ function createMethods(ctx) {
           overwrite: params && params.overwrite === true,
           locale,
         });
+        if (result.replaced) await runner.stop(result.id);
         return { ok: true, data: result };
       } catch (error) {
         if (error instanceof AppError && error.code === 'already-exists') {
@@ -111,7 +113,9 @@ function createMethods(ctx) {
     },
 
     async 'apps.uninstall'(params) {
-      const result = await uninstallApp(asId(params && params.id));
+      const id = asId(params && params.id);
+      await runner.stop(id);
+      const result = await uninstallApp(id);
       return { ok: true, data: result };
     },
 
@@ -131,20 +135,39 @@ function createMethods(ctx) {
       return { ok: true, data: { value } };
     },
 
-    /** 应用的后端请求：权限、backend、转发全在宿主半。 */
+    /** 应用的后端请求：优先走应用自带的 server.js，没有再转发外部后端插件。 */
     async 'app.call'(params) {
       const id = asId(params && params.id);
       const method = params && typeof params.method === 'string' ? params.method : '';
+      const manifest = await readManifest(id);
+      if (typeof manifest.server === 'string' && manifest.server.trim() !== '') {
+        const payload = await runner.call(id, method, params ? params.params : undefined);
+        return { ok: true, data: payload };
+      }
       const payload = await forwardCall(ctx, id, method, params ? params.params : undefined);
       return { ok: true, data: payload };
     },
   };
 }
 
-function createHandler(ctx) {
-  const methods = createMethods(ctx);
+function createHandler(ctx, runner) {
+  const methods = createMethods(ctx, runner);
+  const APP_HTTP_PREFIX = ROUTE_PATH + '/app/';
   return async function handle(request, response) {
     const pathname = String(request.url || '').split('?')[0];
+    if (pathname.startsWith(APP_HTTP_PREFIX)) {
+      const rest = pathname.slice(APP_HTTP_PREFIX.length);
+      const slash = rest.indexOf('/');
+      const appId = slash < 0 ? rest : rest.slice(0, slash);
+      const subpath = slash < 0 ? '/' : rest.slice(slash);
+      try {
+        const handled = await runner.handleHttp(appId, request, response, subpath);
+        if (!handled && !response.writableEnded) sendJson(response, 404, { ok: false, error: '没有这个路径' });
+      } catch (error) {
+        if (!response.writableEnded) sendJson(response, 500, describe(error));
+      }
+      return;
+    }
     if (pathname !== API_PATH) {
       sendJson(response, 404, { ok: false, error: '没有这个路径' });
       return;
@@ -186,9 +209,13 @@ function createHandler(ctx) {
 export const inject = ['webServer'];
 
 export function apply(ctx) {
-  const handler = createHandler(ctx);
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'prefix', path: ROUTE_PATH, handler }),
-    'dsh-phone: 宿主接口',
-  );
+  const runner = createServerRunner();
+  const handler = createHandler(ctx, runner);
+  ctx.effect(() => {
+    const disposeRoute = ctx.webServer.register({ kind: 'prefix', path: ROUTE_PATH, handler });
+    return () => {
+      if (typeof disposeRoute === 'function') disposeRoute();
+      void runner.stopAll();
+    };
+  }, 'dsh-phone: 宿主接口');
 }

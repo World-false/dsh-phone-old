@@ -13,7 +13,7 @@
 | 原插件类型 | 能不能转成 `.dshapp` | 怎么转 |
 |---|---|---|
 | 纯前端小工具（记事、计时、计算、模板、小游戏） | **完全可以** | 直接转成纯前端 `.dshapp`，只需 `permissions: ["storage"]` 或 `[]`，不再需要装原 DSH 插件 |
-| 前后端分离工具（如音乐、追剧、查接口、读本地数据） | **可以（拆壳模式）** | **保留原插件的 Node 宿主半**（提供 `POST /<插件前缀>/api`），只把原来的网页界面转成 `.dshapp`，清单里写 `permissions: ["host", "storage"]` 和 `backend: "<插件前缀>"` |
+| 前后端分离工具（如音乐、追剧、查接口、读本地数据） | **完全可以（单包内置后端）** | 把原插件的 Node 宿主逻辑直接搬进同一个 `.dshapp` 里的 `server.js`，清单写 `"server": "server.js"` 和 `"permissions": ["host", "storage"]`，**不用再另装任何 DSH 后端插件** |
 | 需要改写 DSH 主界面布局、拦截对话流、注册 Agent 工具或改 DSH 内核配置的插件 | **不适合** | 留在 DSH 插件体系里，不要硬塞进 264×340 的小手机 |
 
 ---
@@ -24,10 +24,11 @@
 - `manifest.json`：`permissions` 填 `["storage"]`（不需要存数据就填 `[]`），**不写 `backend`**。
 - 原来用 `localStorage` 或文件存的简单配置，改成 `ctx.storage.get()` / `ctx.storage.set(value)`（整包 JSON，上限 1MB）。
 
-### 模式 2：带后端的手机应用（复用原插件宿主半）
-- 原插件在 Node 侧通过 `ctx.webServer.register({ kind: 'prefix', path: '/<后端名>', handler })` 暴露接口，接受 `POST /<后端名>/api`，请求体为 `{ method, params }`，返回 JSON（建议 `{ ok, data, error }`）。
-- `manifest.json`：`permissions` 必须包含 `"host"`（要存前端设置就再加 `"storage"`），`backend` 填 `"<后端名>"`（注意：**不能填 `"dsh-phone"`**）。
-- 手机应用里所有后端请求改走 `await ctx.api.call(method, params)`，**严禁应用直接 `fetch` 外部地址**。
+### 模式 2：自带后端的单包应用（推荐，彻底脱离外部插件）
+- 在 `.dshapp` 包里新增 `server.js`，导出 `module.exports = function createServer(ctx) { return { async handle(method, params) {}, async http(req, res, subpath) {}, dispose() {} }; }`。
+- `manifest.json`：`permissions` 包含 `"host"`（要存前端设置就再加 `"storage"`），写 `"server": "server.js"`（不要写 `backend`）。
+- 前端代码里照常调 `await ctx.api.call(method, params)`，流媒体或图片代理走 `/dsh-phone/app/<应用id>/<子路径>`。
+- 装包即用、覆盖热重载、卸载自动清理 `ctx.dataDir`，用户只需拖一个 `.dshapp` 文件。
 
 ---
 
@@ -93,7 +94,7 @@ node dev/verify-package.mjs <你的应用.dshapp>
 2. docs/migration-guide.md（插件迁移指南）
 
 具体要求：
-- 先分析原插件属于「纯前端」还是「前后端分离」：如果原插件有 Node 后端逻辑，保留后端插件协议（POST /<backend>/api），只把前端界面改造成 .dshapp，并在 manifest.json 里正确配对 permissions: ["host", ...] 与 backend。
+- 做成完全独立的单包 .dshapp，不要要求用户再额外安装任何 DSH 后端插件：如果原插件有 Node 联网/解析/存储逻辑，直接把后端代码写进同一个包里的 server.js，并在 manifest.json 里写 "server": "server.js" 和 "permissions": ["host", "storage"]。
 - 界面按 264×340 固定内屏重新排版，所有 CSS 类名加独立前缀，颜色全部使用 DSH 主题变量（var(--dsw-alias-*)）以兼容深浅色主题，不写死背景色和文字色。
 - 不自带 React，统一使用 ctx.react / ctx.reactDOM（使用 reactDOM 前先判空）；存储改用 ctx.storage（带防抖）；后端请求改用 ctx.api.call；如果有音频播放，联动 ctx.setPlaying。
 - main.js 必须通过 module.exports 导出 mount(ctx)，并返回能彻底清理 DOM、定时器、事件监听和订阅的 unmount() 函数。

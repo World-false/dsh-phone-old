@@ -752,6 +752,7 @@ window.__ModuleLoader__.load({
 
           const permissions = Array.isArray(reply.data.manifest.permissions) ? reply.data.manifest.permissions : [];
           const backend = typeof reply.data.manifest.backend === 'string' ? reply.data.manifest.backend : '';
+          const hasServer = typeof reply.data.manifest.server === 'string' && reply.data.manifest.server.trim() !== '';
           const listeners = new Set();
 
           const appContext = {
@@ -774,7 +775,7 @@ window.__ModuleLoader__.load({
             api: {
               async call(method, params) {
                 if (!permissions.includes('host')) throw new Error('这个应用没有申请访问后端的权限');
-                if (backend === '') throw new Error('这个应用没有配置后端');
+                if (!hasServer && backend === '') throw new Error('这个应用没有配置后端');
                 // 请求由宿主半发出去，返回原样交给应用（拆掉手机自己的信封）。
                 const answer = await callHost('app.call', { id: target.id, method, params });
                 if (!answer.ok) throw new Error(answer.error || '后端调用失败');

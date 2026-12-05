@@ -333,9 +333,12 @@ module.exports = function mount(ctx) {
     let settingsTimer = 0;
     let settingsDirty = false;
 
+    const hasStorage = !Array.isArray(ctx.permissions) || ctx.permissions.includes('storage');
+
     function settingsLoad() {
       if (settingsReady === null) {
         settingsReady = (async () => {
+          if (!hasStorage) return settingsCache;
           try {
             const value = await ctx.storage.get();
             settingsCache = value !== null && typeof value === 'object' ? value : {};
@@ -371,7 +374,7 @@ module.exports = function mount(ctx) {
         window.clearTimeout(settingsTimer);
         settingsTimer = 0;
       }
-      if (!settingsDirty) return;
+      if (!settingsDirty || !hasStorage) return;
       settingsDirty = false;
       const snapshot = settingsCache;
       void Promise.resolve(ctx.storage.set(snapshot)).catch(() => {
@@ -380,7 +383,8 @@ module.exports = function mount(ctx) {
     }
 
     function readVolume() {
-      const value = Number(settingsCache.volume);
+      const raw = settingsCache[VOLUME_KEY] !== undefined ? settingsCache[VOLUME_KEY] : settingsCache.volume;
+      const value = Number(raw);
       if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
       return 0.9;
     }
@@ -519,8 +523,21 @@ module.exports = function mount(ctx) {
           if (!scrubbingRef.current) setPosition(audio.currentTime || 0);
         };
         const onLoaded = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
-        const onPlay = () => setStatus('playing');
-        const onPause = () => setStatus((previous) => (previous === 'error' ? previous : 'paused'));
+        const reportPlaying = (flag) => {
+          try {
+            if (typeof ctx.setPlaying === 'function') ctx.setPlaying(flag);
+          } catch {
+            /* 老版手机没有 setPlaying */
+          }
+        };
+        const onPlay = () => {
+          setStatus('playing');
+          reportPlaying(true);
+        };
+        const onPause = () => {
+          setStatus((previous) => (previous === 'error' ? previous : 'paused'));
+          reportPlaying(false);
+        };
         const onEnded = () => {
           const list = queueRef.current;
           const current = indexRef.current;
@@ -573,16 +590,22 @@ module.exports = function mount(ctx) {
           audio.removeEventListener('ended', onEnded);
           audio.removeEventListener('error', onError);
           audio.pause();
+          reportPlaying(false);
           audio.removeAttribute('src');
           audio.load();
           audioRef.current = null;
         };
       }, []);
 
-      // ── 音量：拖一次，audio 跟着走，顺手记到本地 ──
+      // ── 音量：拖一次，audio 跟着走，顺手记到本地（首次挂载不白写一次盘） ──
+      const volInitRef = useRef(false);
       useEffect(() => {
         const audio = audioRef.current;
         if (audio !== null) audio.volume = volume;
+        if (!volInitRef.current) {
+          volInitRef.current = true;
+          return;
+        }
         settingsMerge({ [VOLUME_KEY]: volume });
       }, [volume]);
 
@@ -1484,6 +1507,11 @@ module.exports = function mount(ctx) {
     // 应用被切走 / 手机关掉 / 被卸载时，手机都会调这个。
     return function unmount() {
       alive = false;
+      try {
+        if (typeof ctx.setPlaying === 'function') ctx.setPlaying(false);
+      } catch {
+        /* 忽略 */
+      }
       // 攒着的设置在卸载前必须落盘，否则刚拖的音量会丢。
       try {
         settingsFlush();

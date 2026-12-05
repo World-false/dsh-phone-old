@@ -281,6 +281,59 @@ console.log('\n=== 11. 路径与方法的边界 ===');
   else bad('非装包接口超过 2MB 回 413', JSON.stringify(hugeRpc));
 }
 
+console.log('\n=== 11b. 内置 server.js 单包独立运行（无需外部后端插件）===');
+{
+  const serverCode = `
+    module.exports = function createServer(ctx) {
+      return {
+        async handle(method, params) {
+          if (method === 'echo') return { ok: true, data: { got: params.msg, id: ctx.id } };
+          return { ok: false, error: 'unknown' };
+        },
+        async http(req, res, subpath) {
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.end('sub:' + subpath);
+        },
+      };
+    };
+  `;
+  const zipBuf = makeZip([
+    {
+      name: 'manifest.json',
+      data: JSON.stringify({
+        id: 'self-srv',
+        name: { zh: '自带后端', en: 'Self Server' },
+        version: '1.0.0',
+        entry: 'main.js',
+        server: 'server.js',
+        icon: 'icon.svg',
+        api: 1,
+        permissions: ['host'],
+      }),
+    },
+    { name: 'main.js', data: MAIN },
+    { name: 'server.js', data: serverCode },
+    { name: 'icon.svg', data: ICON },
+  ]);
+  const ins = await call('apps.install', { data: zipBuf.toString('base64'), locale: 'zh' });
+  if (ins.body.ok === true) ok('自带 server.js 的应用装上了');
+  else bad('自带 server.js 的应用装上了', JSON.stringify(ins.body));
+
+  const list = await call('apps.list', { locale: 'zh' });
+  const row = list.body.data.apps.find((one) => one.id === 'self-srv');
+  if (row && row.backendReady === true) ok('自带 server.js 无需外部插件，列表直接标记可用');
+  else bad('自带 server.js 直接标记可用', JSON.stringify(row));
+
+  const echoed = await call('app.call', { id: 'self-srv', method: 'echo', params: { msg: '晴天' } });
+  if (echoed.body.ok === true && echoed.body.data.ok === true && echoed.body.data.data.got === '晴天') {
+    ok('app.call 直接跑进包内 server.js', echoed.body.data.data.got);
+  } else {
+    bad('app.call 直接跑进包内 server.js', JSON.stringify(echoed.body));
+  }
+
+  await call('apps.uninstall', { id: 'self-srv' });
+}
+
 console.log('\n=== 12. 数据落在 DSH 主目录，不落在插件目录 ===');
 {
   const installed = await stat(path.join(scratch, 'dsh-phone', 'apps', 'demo-app', 'manifest.json'));

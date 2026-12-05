@@ -1,6 +1,6 @@
 {
   "name": "dsh-phone",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "DSH 右下角的一部小手机：桌面、应用窗口，以及 .dshapp 应用包的导入器。",
   "type": "module",
   "license": "MIT",

@@ -1,161 +1,331 @@
-// 示例应用：便签本。
-// 这是手机自己带的示例包，用来证明「导入 → 桌面出现图标 → 点开能跑 → 能返回 → 能卸载」这条路是通的。
-// 它只干两件事：显示一句话、把自己的设置存进私有存储（任务书 12 章的建议）。
-//
-// 应用契约（任务书 9.4）：交出一个挂载函数，收到 ctx，必须返回卸载函数。
-// 这里不用 React，直接往 ctx.root 里画 DOM——契约没要求用 React，只用 DOM 也能跑。
+// 便签本 · note-book（v1.1.0）
+// 多条便签、自动防抖存盘、卸载前补存、一键复制、字数统计，兼容旧版单条 { text } 存档。
 module.exports = function mount(ctx) {
   var doc = ctx.root.ownerDocument || document;
   var texts = {
     zh: {
-      title: '便签本',
-      hint: '在下面写一句话，它会被记住。\n关掉手机再打开，这句话还在。',
-      placeholder: '写点什么…',
+      newNote: '新建',
+      copy: '复制',
+      copied: '已复制',
+      copyFailed: '复制失败',
+      del: '删除',
+      untitled: '空白便签',
+      placeholder: '随手记点什么…',
       saved: '已保存',
       saving: '保存中…',
-      empty: '还没写过东西',
-      locale: '当前语言',
-      theme: '当前主题',
-      permission: '这个应用没有申请存储权限，所以记不住东西。',
+      chars: function (n) { return n + ' 字'; },
+      permission: '未申请存储权限，内容仅本次有效',
     },
     en: {
-      title: 'Notebook',
-      hint: 'Write a line below and it will be remembered.\nClose the phone and open it again — it is still here.',
-      placeholder: 'Write something…',
+      newNote: 'New',
+      copy: 'Copy',
+      copied: 'Copied',
+      copyFailed: 'Copy failed',
+      del: 'Delete',
+      untitled: 'Untitled',
+      placeholder: 'Jot something down…',
       saved: 'Saved',
       saving: 'Saving…',
-      empty: 'Nothing written yet',
-      locale: 'Language',
-      theme: 'Theme',
-      permission: 'This app has no storage permission, so nothing can be remembered.',
+      chars: function (n) { return n + ' chars'; },
+      permission: 'No storage permission — changes will not persist',
     },
   };
 
   var locale = ctx.locale === 'en' ? 'en' : 'zh';
-  var theme = ctx.theme === 'dark' ? 'dark' : 'light';
   var t = texts[locale];
-
-  var wrap = doc.createElement('div');
-  wrap.style.cssText = [
-    'box-sizing:border-box',
-    'height:100%',
-    'padding:14px',
-    'display:flex',
-    'flex-direction:column',
-    'gap:8px',
-    'font-size:12px',
-    'color:var(--dsw-alias-label-primary)',
-  ].join(';');
-
-  var title = doc.createElement('div');
-  title.textContent = t.title;
-  title.style.cssText = 'font-size:13px;font-weight:600';
-
-  var hint = doc.createElement('div');
-  hint.textContent = t.hint;
-  hint.style.cssText = 'font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap';
-
-  var input = doc.createElement('textarea');
-  input.placeholder = t.placeholder;
-  input.style.cssText = [
-    'box-sizing:border-box',
-    'width:100%',
-    'min-height:72px',
-    'resize:none',
-    'padding:8px',
-    'border-radius:8px',
-    'font-size:12px',
-    'line-height:18px',
-    'font-family:inherit',
-    'color:var(--dsw-alias-label-primary)',
-    'background:var(--dsw-alias-bg-layer-2)',
-    'border:1px solid var(--dsw-alias-border-l1)',
-    'outline:none',
-  ].join(';');
-
-  var note = doc.createElement('div');
-  note.style.cssText = 'font-size:10px;line-height:15px;color:var(--dsw-alias-label-caption);min-height:15px';
-
-  var meta = doc.createElement('div');
-  meta.style.cssText = 'margin-top:auto;font-size:10px;line-height:15px;color:var(--dsw-alias-label-caption)';
-
-  wrap.appendChild(title);
-  wrap.appendChild(hint);
-  wrap.appendChild(input);
-  wrap.appendChild(note);
-  wrap.appendChild(meta);
-
-  var saveTimer = 0;
-  var disposed = false;
-
-  function renderMeta() {
-    var lines = [t.locale + '：' + locale, t.theme + '：' + theme];
-    if (!hasStorage) lines.push(t.permission);
-    meta.textContent = lines.join('\n');
-    meta.style.whiteSpace = 'pre-wrap';
-  }
-
-  // 手机现在会直接把清单里那份权限告诉应用，不用"先调一次、被拒了再改界面"。
-  // 老手机没有这个字段时（permissions 不是数组）就当作有，行为跟以前一样。
   var hasStorage = !Array.isArray(ctx.permissions) || ctx.permissions.indexOf('storage') >= 0;
 
-  // 读一次自己的私有设置：把上次写的那句话放回来。
-  if (hasStorage && typeof ctx.storage.get === 'function') {
-    ctx.storage.get().then(
-      function (value) {
+  var STYLE = [
+    '.nbapp-wrap{box-sizing:border-box;height:100%;display:flex;flex-direction:column;padding:10px;gap:8px;',
+    'font-size:12px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-overlay)}',
+    '.nbapp-bar{display:flex;align-items:center;gap:4px;min-height:24px}',
+    '.nbapp-tabs{flex:1;min-width:0;display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none}',
+    '.nbapp-tabs::-webkit-scrollbar{display:none}',
+    '.nbapp-tab{flex:0 0 auto;max-width:92px;height:22px;padding:0 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1);',
+    'background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:20px;',
+    'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}',
+    '.nbapp-tab[data-active="true"]{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);',
+    'color:var(--dsw-alias-label-primary-foreground);font-weight:600}',
+    '.nbapp-btn{flex:0 0 auto;height:22px;padding:0 7px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1);',
+    'background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:10px;cursor:pointer}',
+    '.nbapp-btn:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}',
+    '.nbapp-btn:disabled{opacity:.45;cursor:default}',
+    '.nbapp-btn-danger:hover:not(:disabled){color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}',
+    '.nbapp-editor{box-sizing:border-box;flex:1;min-height:0;width:100%;resize:none;padding:9px 10px;border-radius:10px;',
+    'font-size:12px;line-height:18px;font-family:inherit;color:var(--dsw-alias-label-primary);',
+    'background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);outline:none}',
+    '.nbapp-editor:focus{border-color:var(--dsw-alias-brand-primary)}',
+    '.nbapp-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:22px}',
+    '.nbapp-status{font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.nbapp-actions{display:flex;align-items:center;gap:4px;flex:0 0 auto}',
+  ].join('');
+
+  var styleEl = doc.createElement('style');
+  styleEl.textContent = STYLE;
+
+  var wrap = doc.createElement('div');
+  wrap.className = 'nbapp-wrap';
+
+  var bar = doc.createElement('div');
+  bar.className = 'nbapp-bar';
+
+  var tabsEl = doc.createElement('div');
+  tabsEl.className = 'nbapp-tabs';
+
+  var newBtn = doc.createElement('button');
+  newBtn.type = 'button';
+  newBtn.className = 'nbapp-btn';
+  newBtn.textContent = '+ ' + t.newNote;
+
+  bar.appendChild(tabsEl);
+  bar.appendChild(newBtn);
+
+  var editor = doc.createElement('textarea');
+  editor.className = 'nbapp-editor';
+  editor.placeholder = t.placeholder;
+
+  var foot = doc.createElement('div');
+  foot.className = 'nbapp-foot';
+
+  var statusEl = doc.createElement('div');
+  statusEl.className = 'nbapp-status';
+
+  var actions = doc.createElement('div');
+  actions.className = 'nbapp-actions';
+
+  var copyBtn = doc.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'nbapp-btn';
+  copyBtn.textContent = t.copy;
+
+  var delBtn = doc.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'nbapp-btn nbapp-btn-danger';
+  delBtn.textContent = t.del;
+
+  actions.appendChild(copyBtn);
+  actions.appendChild(delBtn);
+  foot.appendChild(statusEl);
+  foot.appendChild(actions);
+
+  wrap.appendChild(styleEl);
+  wrap.appendChild(bar);
+  wrap.appendChild(editor);
+  wrap.appendChild(foot);
+
+  var MAX_NOTES = 20;
+  var notes = [{ id: 'n1', text: '' }];
+  var activeId = 'n1';
+  var saveState = hasStorage ? 'idle' : 'noperm'; // idle | saving | saved | error | noperm
+  var saveError = '';
+  var dirty = false;
+  var saveTimer = 0;
+  var copyTimer = 0;
+  var disposed = false;
+
+  function activeNote() {
+    for (var i = 0; i < notes.length; i += 1) {
+      if (notes[i].id === activeId) return notes[i];
+    }
+    activeId = notes[0].id;
+    return notes[0];
+  }
+
+  function labelOf(note) {
+    var first = String(note.text || '').split(/\r?\n/)[0].trim();
+    return first !== '' ? first.slice(0, 12) : t.untitled;
+  }
+
+  function renderStatus() {
+    var cur = activeNote();
+    var count = String(cur.text || '').length;
+    var suffix = '';
+    if (saveState === 'saving') suffix = ' · ' + t.saving;
+    else if (saveState === 'saved') suffix = ' · ' + t.saved;
+    else if (saveState === 'error') suffix = ' · ' + (saveError || t.permission);
+    else if (saveState === 'noperm') suffix = ' · ' + t.permission;
+    statusEl.textContent = t.chars(count) + suffix;
+    copyBtn.disabled = count === 0;
+    delBtn.disabled = notes.length <= 1 && count === 0;
+  }
+
+  function renderTabs() {
+    while (tabsEl.firstChild) tabsEl.removeChild(tabsEl.firstChild);
+    for (var i = 0; i < notes.length; i += 1) {
+      (function (item) {
+        var btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nbapp-tab';
+        btn.setAttribute('data-active', item.id === activeId ? 'true' : 'false');
+        btn.textContent = labelOf(item);
+        btn.title = labelOf(item);
+        btn.addEventListener('click', function () {
+          if (item.id === activeId) return;
+          activeId = item.id;
+          editor.value = item.text;
+          renderTabs();
+          renderStatus();
+          editor.focus();
+        });
+        tabsEl.appendChild(btn);
+      })(notes[i]);
+    }
+  }
+
+  function flushSave() {
+    if (saveTimer !== 0) {
+      window.clearTimeout(saveTimer);
+      saveTimer = 0;
+    }
+    if (!dirty || !hasStorage || typeof ctx.storage.set !== 'function') return;
+    dirty = false;
+    var payload = {
+      version: 2,
+      activeId: activeId,
+      notes: notes.map(function (one) { return { id: one.id, text: one.text }; }),
+      text: activeNote().text,
+    };
+    ctx.storage.set(payload).then(
+      function () {
         if (disposed) return;
-        if (value && typeof value.text === 'string') {
-          input.value = value.text;
-          note.textContent = t.saved;
-        } else {
-          note.textContent = t.empty;
-        }
+        saveState = 'saved';
+        renderStatus();
       },
       function (error) {
         if (disposed) return;
-        hasStorage = false;
-        note.textContent = (error && error.message) || t.permission;
-        renderMeta();
+        dirty = true;
+        saveState = 'error';
+        saveError = error && error.message ? error.message : '';
+        renderStatus();
       },
     );
   }
 
-  input.addEventListener('input', function () {
-    note.textContent = t.saving;
+  function scheduleSave() {
+    if (!hasStorage) return;
+    dirty = true;
+    saveState = 'saving';
+    renderStatus();
     window.clearTimeout(saveTimer);
-    // 停手半秒再存，边打边存没意义
-    saveTimer = window.setTimeout(function () {
-      if (disposed || typeof ctx.storage.set !== 'function') return;
-      ctx.storage.set({ text: input.value }).then(
-        function () {
-          if (!disposed) note.textContent = t.saved;
-        },
-        function (error) {
-          if (!disposed) note.textContent = (error && error.message) || t.permission;
-        },
+    saveTimer = window.setTimeout(flushSave, 500);
+  }
+
+  function hydrate(value) {
+    if (value && Array.isArray(value.notes) && value.notes.length > 0) {
+      notes = value.notes
+        .filter(function (one) { return one && typeof one.id === 'string'; })
+        .slice(0, MAX_NOTES)
+        .map(function (one) { return { id: one.id, text: typeof one.text === 'string' ? one.text : '' }; });
+      if (notes.length === 0) notes = [{ id: 'n1', text: '' }];
+      activeId = typeof value.activeId === 'string' ? value.activeId : notes[0].id;
+    } else if (value && typeof value.text === 'string') {
+      // 向下兼容旧版 v1.0.0 单条 { text } 存档
+      notes = [{ id: 'n1', text: value.text }];
+      activeId = 'n1';
+    }
+    var cur = activeNote();
+    editor.value = cur.text;
+    saveState = 'saved';
+    renderTabs();
+    renderStatus();
+  }
+
+  if (hasStorage && typeof ctx.storage.get === 'function') {
+    ctx.storage.get().then(
+      function (value) {
+        if (disposed) return;
+        if (value !== null && value !== undefined) hydrate(value);
+        else renderStatus();
+      },
+      function (error) {
+        if (disposed) return;
+        hasStorage = false;
+        saveState = 'error';
+        saveError = error && error.message ? error.message : '';
+        renderStatus();
+      },
+    );
+  }
+
+  editor.addEventListener('input', function () {
+    var cur = activeNote();
+    cur.text = editor.value;
+    renderTabs();
+    scheduleSave();
+  });
+
+  newBtn.addEventListener('click', function () {
+    if (notes.length >= MAX_NOTES) return;
+    var nextId = 'n' + Date.now().toString(36) + notes.length;
+    notes.unshift({ id: nextId, text: '' });
+    activeId = nextId;
+    editor.value = '';
+    renderTabs();
+    scheduleSave();
+    editor.focus();
+  });
+
+  delBtn.addEventListener('click', function () {
+    if (notes.length <= 1) {
+      notes[0].text = '';
+      editor.value = '';
+    } else {
+      notes = notes.filter(function (one) { return one.id !== activeId; });
+      activeId = notes[0].id;
+      editor.value = notes[0].text;
+    }
+    renderTabs();
+    scheduleSave();
+  });
+
+  copyBtn.addEventListener('click', function () {
+    var content = activeNote().text;
+    if (!content) return;
+    var showTip = function (msg) {
+      copyBtn.textContent = msg;
+      window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(function () {
+        if (!disposed) copyBtn.textContent = t.copy;
+      }, 1200);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(content).then(
+        function () { showTip(t.copied); },
+        function () { showTip(t.copyFailed); },
       );
-    }, 500);
+    } else {
+      try {
+        editor.select();
+        doc.execCommand('copy');
+        showTip(t.copied);
+      } catch {
+        showTip(t.copyFailed);
+      }
+    }
   });
 
   var offChange = ctx.onChange(function (snapshot) {
-    if (disposed || snapshot === null || typeof snapshot !== 'object') return;
+    if (disposed || !snapshot || typeof snapshot !== 'object') return;
     if (snapshot.locale === 'zh' || snapshot.locale === 'en') {
       locale = snapshot.locale;
       t = texts[locale];
-      title.textContent = t.title;
-      hint.textContent = t.hint;
-      input.placeholder = t.placeholder;
+      newBtn.textContent = '+ ' + t.newNote;
+      editor.placeholder = t.placeholder;
+      copyBtn.textContent = t.copy;
+      delBtn.textContent = t.del;
+      renderTabs();
+      renderStatus();
     }
-    if (typeof snapshot.theme === 'string') theme = snapshot.theme;
-    renderMeta();
   });
 
-  renderMeta();
+  renderTabs();
+  renderStatus();
   ctx.root.appendChild(wrap);
 
   return function unmount() {
     disposed = true;
-    window.clearTimeout(saveTimer);
+    flushSave();
+    window.clearTimeout(copyTimer);
     if (typeof offChange === 'function') offChange();
     if (wrap.parentNode !== null) wrap.parentNode.removeChild(wrap);
   };

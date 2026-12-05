@@ -43,7 +43,8 @@
 | `icon` | 是 | 图标文件名 |
 | `api` | 是 | 固定填 `1` |
 | `permissions` | 是 | 数组，没有就写 `[]` |
-| `backend` | 否 | 后端插件的路由前缀名，比如 `"dsh-music"`（**不能填 `"dsh-phone"`**） |
+| `server` | 否 | 包内自带的 Node 后端入口（如 `"server.js"`），需配 `host` 权限。**推荐方式：单包即用，无需另装后端插件** |
+| `backend` | 否 | （旧兼容）外部后端插件路由前缀名，不能与 `server` 同写，也不能填 `"dsh-phone"` |
 | `description` | 否 | 一句话，最多 200 字 |
 
 写错任何一条，安装会被拒绝，并给一句能看懂的话说清哪里不行。**不会装一半。**
@@ -57,7 +58,7 @@
 
 只给清单里写了的。没写就调，直接抛错。
 
-配了 `backend` 却忘了写 `host`，安装时就会被拒绝——这两个必须成对出现。
+配了 `server` 或 `backend` 却忘了写 `host`，安装时就会被拒绝。需要联网、解析或流媒体转发的应用，直接把 Node 逻辑写进包里的 `server.js` 即可（导出 `function createServer(ctx)` 返回 `{ handle(method, params), http?(req, res, subpath), dispose?() }`），不要再让用户另装外部插件。
 
 ---
 

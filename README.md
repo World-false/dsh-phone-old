@@ -49,8 +49,8 @@ dsh plugin add <这个目录的绝对路径>
 
 | 包 | 是什么 | 权限 |
 |---|---|---|
-| [apk/note-book.dshapp](apk/note-book.dshapp) | 便签本，写一句话就记住 | `storage` |
-| [apk/music.dshapp](apk/music.dshapp) | 音乐，搜歌、播放、滚动歌词（**要装 `dsh-music` 插件才放得出歌**） | `host`、`storage` |
+| [apk/note-book.dshapp](apk/note-book.dshapp) | 便签本 v1.1.0：多条便签、自动保存、一键复制 | `storage` |
+| [apk/music.dshapp](apk/music.dshapp) | 音乐 v2.0.0：完全独立单包，搜歌、320k 播放、滚动歌词、歌单（**无需另装任何后端插件**） | `host`、`storage` |
 
 每个包旁边还有一个同名文件夹，里面是这个应用的完整源码，单独拿出来就是一个 MIT 项目：
 

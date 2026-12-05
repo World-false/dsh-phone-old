@@ -1,10 +1,10 @@
 {
   "id": "note-book",
   "name": { "zh": "便签本", "en": "Notebook" },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "main.js",
   "icon": "icon.svg",
   "api": 1,
   "permissions": ["storage"],
-  "description": "写一句话，它会被记住。"
+  "description": "多条便签随手记，自动保存，一键复制到对话。"
 }
